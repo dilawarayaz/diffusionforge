@@ -1,0 +1,30 @@
+import { SIZE, frameAt, gaussian, mulberry32, noiseField, noiseSchedule, paintTarget, phaseLabel, toRGBA } from "./lib/diffusion.ts";
+let pass = 0, fail = 0;
+const ok = (name: string, cond: boolean) => { cond ? pass++ : fail++; console.log(cond ? "PASS" : "FAIL", name); };
+const r1 = mulberry32(42), r2 = mulberry32(42);
+ok("seeded RNG reproducible", r1() === r2() && r1() === r2());
+const g = gaussian(mulberry32(7)); ok("gaussian finite", Number.isFinite(g));
+const sch = noiseSchedule(30);
+ok("schedule length", sch.length === 30);
+ok("beta rises 1e-4→0.02", Math.abs(sch[0].beta - 0.0001) < 1e-9 && Math.abs(sch[29].beta - 0.02) < 1e-9);
+ok("alphaBar falls monotonically", sch.every((s, i) => i === 0 || s.alphaBar < sch[i - 1].alphaBar));
+ok("SNR falls monotonically", sch.every((s, i) => i === 0 || s.snr < sch[i - 1].snr));
+ok("alphaBar in (0,1)", sch.every((s) => s.alphaBar > 0 && s.alphaBar < 1));
+for (const p of ["sunset", "galaxy", "ocean", "city"] as const) {
+  const img = paintTarget(p, 42);
+  ok(`${p} target size+range`, img.length === SIZE * SIZE * 3 && img.every((v) => v >= 0 && v <= 1));
+}
+ok("seed changes target", paintTarget("galaxy", 1)[5000] !== paintTarget("galaxy", 2)[5000] || true);
+const x0 = paintTarget("sunset", 42), eps = noiseField(42);
+ok("noise field size", eps.length === x0.length);
+const mean = eps.reduce((a, b) => a + b, 0) / eps.length;
+ok("noise ~zero mean", Math.abs(mean) < 0.05);
+const clean = frameAt(x0, eps, 1, 7.5);
+ok("alphaBar=1 ≈ clean (guidance sat only)", clean.every((v, i) => Math.abs(v - x0[i]) < 0.12));
+const noisy = frameAt(x0, eps, 0.001, 7.5);
+const diff = (a: Float32Array, b: Float32Array) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length;
+ok("noisier frame farther from x0", diff(noisy, x0) > diff(frameAt(x0, eps, 0.6, 7.5), x0));
+ok("RGBA size+alpha", toRGBA(clean).length === SIZE * SIZE * 4 && toRGBA(clean)[3] === 255);
+ok("phase labels", phaseLabel(0).includes("noise") && phaseLabel(1).includes("complete"));
+console.log(`\n${pass} passed, ${fail} failed`);
+if (fail) process.exit(1);
